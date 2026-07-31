@@ -1,199 +1,128 @@
-# 🚗 Driving Assistance System
+# Driving Assistance System
 
-A real-time AI-powered driver assistance system that combines **road scene understanding** with **driver fatigue detection** to enhance driving safety.
+A real-time driver assistance system that uses computer vision for road scene understanding and driver fatigue detection.
 
-![Python](https://img.shields.io/badge/Python-3.11-blue?logo=python&logoColor=white)
-![YOLOv8](https://img.shields.io/badge/YOLOv8-Ultralytics-purple?logo=yolo)
-![MediaPipe](https://img.shields.io/badge/MediaPipe-Face%20Mesh-green?logo=google)
-![OpenCV](https://img.shields.io/badge/OpenCV-Computer%20Vision-red?logo=opencv)
+Built with Python, YOLOv8, MediaPipe, and OpenCV.
 
----
+## About
 
-## 📌 Overview
+This project combines two things:
 
-This system provides a unified driver assistance framework that fuses two critical perception pipelines:
+1. **Road scene perception** - Detects and segments vehicles, pedestrians, traffic signs using YOLOv8 in real time.
+2. **Driver fatigue monitoring** - Tracks the driver's eyes using MediaPipe face mesh and calculates EAR (Eye Aspect Ratio) to detect drowsiness.
 
-1. **Road Scene Perception** — Real-time detection and segmentation of vehicles, pedestrians, traffic signs, and road obstacles using YOLOv8.
-2. **Driver Fatigue Monitoring** — Continuous driver alertness estimation using Eye Aspect Ratio (EAR) analysis with MediaPipe facial landmark detection.
+Both run in parallel using threads so the system stays responsive.
 
-Both pipelines run concurrently using a multi-threaded architecture for optimal performance, with **adaptive camera support** — automatically detecting available webcams and adjusting behavior accordingly.
+## Features
 
----
+- Object detection and instance segmentation using YOLOv8n-seg (cars, trucks, buses, pedestrians, stop signs)
+- Color-coded segmentation overlays with bounding boxes
+- Proximity warning when a vehicle gets too close (>40% of frame height)
+- Drowsiness detection using EAR algorithm with 6 facial landmarks per eye
+- Audio alert (plays sound when drowsiness is detected for sustained period)
+- Adaptive webcam support - works with 0, 1, or 2 cameras
+- CLI argument to select view mode when using single camera
 
-## ✨ Features
+## How it works
 
-- **Real-Time Object Detection & Segmentation** — YOLOv8n-seg model detects and segments cars, trucks, buses, pedestrians, and stop signs with color-coded overlays.
-- **Proximity Warning** — Alerts when a detected vehicle occupies more than 40% of the frame height, indicating dangerous proximity.
-- **Drowsiness Detection** — EAR-based algorithm using 6 facial landmarks per eye to continuously monitor driver alertness.
-- **Audio Alerts** — Pygame-powered alert sound triggers when drowsiness is detected for a sustained period (50+ consecutive frames).
-- **Multi-Threaded Pipeline** — Separate threads for road view processing and driver monitoring ensure smooth, non-blocking real-time performance.
-- **Adaptive Camera Support** — Automatically detects 0, 1, or 2 webcams and adjusts behavior:
-  - **No webcam**: Displays error message and exits gracefully.
-  - **1 webcam**: Runs in selectable mode (`--mode road`, `--mode driver`, or both views from single camera).
-  - **2 webcams**: Full dual-camera mode with dedicated feeds for road and driver views.
-- **Dual-View Display** — Simultaneous display of annotated road view and driver monitoring view with EAR values.
+### Road View
+- Frames go through YOLOv8n-seg for instance segmentation
+- Objects like cars, trucks, buses, persons, stop signs get highlighted with colored masks and bounding boxes
+- If a vehicle's bounding box is more than 40% of the frame height, it shows a "VEHICLE TOO CLOSE" warning
 
----
-
-## 🏗️ Architecture
+### Driver View
+- MediaPipe Face Mesh extracts 478 facial landmarks
+- 6 landmarks per eye are used to calculate EAR:
 
 ```
-┌──────────────┐
-│   Webcam     │
-│  (Single)    │
-└──────┬───────┘
-       │ Frame
-       ├──────────────────────┐
-       ▼                      ▼
-┌──────────────┐     ┌───────────────────┐
-│  Road View   │     │  Driver View      │
-│  Thread      │     │  Thread           │
-│              │     │                   │
-│ YOLOv8n-seg  │     │ MediaPipe Face    │
-│ ► Vehicles   │     │ Mesh (478 pts)    │
-│ ► Pedestrians│     │ ► EAR Calculation │
-│ ► Signs      │     │ ► Drowsiness      │
-│ ► Proximity  │     │   Detection       │
-└──────┬───────┘     └────────┬──────────┘
-       │                      │
-       ▼                      ▼
-┌──────────────┐     ┌───────────────────┐
-│ Road View    │     │ Driver View       │
-│ Window       │     │ Window + Alerts   │
-└──────────────┘     └───────────────────┘
+EAR = (||p2 - p6|| + ||p3 - p5||) / (2 * ||p1 - p4||)
 ```
 
----
+- If EAR stays below 0.22 for 50+ consecutive frames, a drowsiness alert sound plays
+- Alert stops when the driver opens their eyes
 
-## 🛠️ Tech Stack
+### Camera Modes
 
-| Component | Technology |
-|-----------|-----------|
-| Object Detection & Segmentation | [YOLOv8n-seg](https://docs.ultralytics.com/) (Ultralytics) |
-| Face Landmark Detection | [MediaPipe Face Mesh](https://google.github.io/mediapipe/) (478 landmarks) |
-| Drowsiness Algorithm | Eye Aspect Ratio (EAR) with scipy |
-| Computer Vision | OpenCV |
-| Audio Alerts | Pygame |
-| Concurrency | Python threading + Queue |
+The system auto-detects how many webcams are connected:
 
----
+| Cameras | What happens |
+|---------|-------------|
+| 0 | Shows error message and exits |
+| 1 | Runs selected mode (road/driver/both from single feed) |
+| 2+ | Dual camera mode - cam 0 for road, cam 1 for driver |
 
-## 📁 Project Structure
+## Tech Stack
+
+- **YOLOv8** (Ultralytics) - Object detection and segmentation
+- **MediaPipe** - Face mesh / landmark detection
+- **OpenCV** - Video capture and display
+- **scipy** - EAR distance calculations
+- **Pygame** - Audio alerts
+- **Python threading** - Parallel processing
+
+## Project Structure
 
 ```
 Driving_Assistance_System/
-├── main_app.py                 # Main application — unified driver assistance system
-├── main2.py                    # Alternate implementation (TensorFlow-based)
+├── main_app.py          # Main application
+├── main2.py             # Alternate TensorFlow-based version
 ├── assets/
-│   ├── yolov8n-seg.pt          # YOLOv8 nano segmentation model weights
-│   ├── alert_sound.mp3         # Drowsiness alert audio file
-│   └── yolov8n-seg.onnx        # ONNX export of YOLOv8 model
-├── f/                          # Additional experimental scripts
-│   ├── bt1.py
-│   ├── bt2.py
-│   ├── bt3.py
-│   ├── importcv2.py
-│   └── mc.py
+│   ├── yolov8n-seg.pt   # YOLOv8 model weights
+│   ├── alert_sound.mp3  # Alert audio
+│   └── yolov8n-seg.onnx # ONNX export
+├── f/                   # Experimental scripts
 ├── .gitignore
 └── README.md
 ```
 
----
+## Setup
 
-## 🚀 Getting Started
-
-### Prerequisites
-
+### Requirements
 - Python 3.11+
-- Webcam (built-in or USB)
+- Webcam
 
 ### Installation
 
-1. **Clone the repository**
-   ```bash
-   git clone https://github.com/expensivecloud/Driving-Assistance-System.git
-   cd Driving-Assistance-System
-   ```
-
-2. **Create and activate a virtual environment**
-   ```bash
-   python -m venv venv
-   # Windows
-   venv\Scripts\activate
-   # Linux/Mac
-   source venv/bin/activate
-   ```
-
-3. **Install dependencies**
-   ```bash
-   pip install opencv-python numpy ultralytics mediapipe scipy pygame
-   ```
-
-### Running the Application
-
-The system automatically detects available webcams and adapts:
-
 ```bash
-# Default: runs both views (auto-detects cameras)
-python main_app.py
+git clone https://github.com/expensivecloud/Driving-Assistance-System.git
+cd Driving-Assistance-System
 
-# With 1 webcam — choose a specific view:
-python main_app.py --mode road      # Road scene detection only
-python main_app.py --mode driver    # Drowsiness detection only
-python main_app.py --mode both      # Both views from single camera (default)
+python -m venv venv
+# Windows
+venv\Scripts\activate
+# Linux/Mac
+source venv/bin/activate
+
+pip install opencv-python numpy ultralytics mediapipe scipy pygame
 ```
 
-| Webcams Detected | Behavior |
-|------------------|----------|
-| **0** | Prints `"No webcam detected"` and exits |
-| **1** | Runs selected `--mode` (defaults to both views from single feed) |
-| **2+** | Full dual-camera mode (camera 0 → road, camera 1 → driver) |
+### Usage
 
-- Press **`q`** to quit.
+```bash
+# Run with default settings (both views)
+python main_app.py
 
----
+# Run only road detection (useful with 1 webcam)
+python main_app.py --mode road
 
-## ⚙️ Configuration
+# Run only drowsiness detection
+python main_app.py --mode driver
+```
 
-Key parameters in `main_app.py` that can be tuned:
+Press `q` to quit.
+
+## Configuration
+
+These can be tweaked in `main_app.py`:
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `--mode` | `both` | CLI arg: `road`, `driver`, or `both` (used when 1 webcam) |
-| `EAR_THRESHOLD` | `0.22` | EAR value below which eyes are considered closed |
-| `CONSECUTIVE_FRAMES` | `50` | Number of consecutive low-EAR frames before triggering alert |
+| `--mode` | `both` | CLI arg - `road`, `driver`, or `both` |
+| `EAR_THRESHOLD` | `0.22` | EAR below this = eyes closed |
+| `CONSECUTIVE_FRAMES` | `50` | Frames before triggering alert |
 
----
+## References
 
-## 🔬 How It Works
-
-### Road Scene Perception
-- Each frame is passed through **YOLOv8n-seg** for instance segmentation.
-- Detected objects of interest (`car`, `truck`, `bus`, `person`, `stop sign`) are highlighted with:
-  - Color-coded segmentation masks (semi-transparent overlays)
-  - Bounding boxes with class labels
-- **Proximity detection**: If a non-person object's bounding box exceeds 40% of the frame height, a "VEHICLE TOO CLOSE" warning is displayed.
-
-### Driver Fatigue Detection
-- **MediaPipe Face Mesh** extracts 478 facial landmarks in real time.
-- Six landmarks per eye (indices for left: `[362, 385, 387, 263, 373, 380]`, right: `[33, 160, 158, 133, 153, 144]`) are used to compute the **Eye Aspect Ratio (EAR)**:
-
-$$EAR = \frac{\|p_2 - p_6\| + \|p_3 - p_5\|}{2 \cdot \|p_1 - p_4\|}$$
-
-- When EAR drops below the threshold for a sustained number of frames, an audible drowsiness alert is triggered.
-- The alert stops automatically when the driver's eyes reopen.
-
----
-
-## 📄 License
-
-This project is open-source and available for educational and research purposes.
-
----
-
-## 🙏 Acknowledgements
-
-- [Ultralytics YOLOv8](https://github.com/ultralytics/ultralytics) for object detection and segmentation
-- [Google MediaPipe](https://github.com/google/mediapipe) for face landmark detection
-- [OpenCV](https://opencv.org/) for computer vision utilities
-- EAR algorithm based on Soukupová and Čech (2016), *"Real-Time Eye Blink Detection using Facial Landmarks"*
+- [Ultralytics YOLOv8](https://github.com/ultralytics/ultralytics)
+- [Google MediaPipe](https://github.com/google/mediapipe)
+- EAR algorithm from Soukupova and Cech (2016) - "Real-Time Eye Blink Detection using Facial Landmarks"
