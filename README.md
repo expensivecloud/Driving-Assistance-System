@@ -16,7 +16,7 @@ This system provides a unified driver assistance framework that fuses two critic
 1. **Road Scene Perception** — Real-time detection and segmentation of vehicles, pedestrians, traffic signs, and road obstacles using YOLOv8.
 2. **Driver Fatigue Monitoring** — Continuous driver alertness estimation using Eye Aspect Ratio (EAR) analysis with MediaPipe facial landmark detection.
 
-Both pipelines run concurrently on a single webcam feed using a multi-threaded architecture for optimal performance.
+Both pipelines run concurrently using a multi-threaded architecture for optimal performance, with **adaptive camera support** — automatically detecting available webcams and adjusting behavior accordingly.
 
 ---
 
@@ -27,6 +27,10 @@ Both pipelines run concurrently on a single webcam feed using a multi-threaded a
 - **Drowsiness Detection** — EAR-based algorithm using 6 facial landmarks per eye to continuously monitor driver alertness.
 - **Audio Alerts** — Pygame-powered alert sound triggers when drowsiness is detected for a sustained period (50+ consecutive frames).
 - **Multi-Threaded Pipeline** — Separate threads for road view processing and driver monitoring ensure smooth, non-blocking real-time performance.
+- **Adaptive Camera Support** — Automatically detects 0, 1, or 2 webcams and adjusts behavior:
+  - **No webcam**: Displays error message and exits gracefully.
+  - **1 webcam**: Runs in selectable mode (`--mode road`, `--mode driver`, or both views from single camera).
+  - **2 webcams**: Full dual-camera mode with dedicated feeds for road and driver views.
 - **Dual-View Display** — Simultaneous display of annotated road view and driver monitoring view with EAR values.
 
 ---
@@ -127,13 +131,24 @@ Driving_Assistance_System/
 
 ### Running the Application
 
+The system automatically detects available webcams and adapts:
+
 ```bash
+# Default: runs both views (auto-detects cameras)
 python main_app.py
+
+# With 1 webcam — choose a specific view:
+python main_app.py --mode road      # Road scene detection only
+python main_app.py --mode driver    # Drowsiness detection only
+python main_app.py --mode both      # Both views from single camera (default)
 ```
 
-- Two windows will open:
-  - **Road View — Object Segmentation**: Shows detected and segmented objects with bounding boxes.
-  - **Driver View — Drowsiness Detection**: Shows the driver's face with real-time EAR values.
+| Webcams Detected | Behavior |
+|------------------|----------|
+| **0** | Prints `"No webcam detected"` and exits |
+| **1** | Runs selected `--mode` (defaults to both views from single feed) |
+| **2+** | Full dual-camera mode (camera 0 → road, camera 1 → driver) |
+
 - Press **`q`** to quit.
 
 ---
@@ -144,9 +159,9 @@ Key parameters in `main_app.py` that can be tuned:
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
+| `--mode` | `both` | CLI arg: `road`, `driver`, or `both` (used when 1 webcam) |
 | `EAR_THRESHOLD` | `0.22` | EAR value below which eyes are considered closed |
 | `CONSECUTIVE_FRAMES` | `50` | Number of consecutive low-EAR frames before triggering alert |
-| `CAMERA_INDEX` | `0` | Webcam device index |
 
 ---
 

@@ -5,14 +5,22 @@ import mediapipe as mp
 from scipy.spatial import distance as dist
 from ultralytics import YOLO
 import os
+import sys
+import argparse
 import threading
 from queue import Queue
+
+# --- Command Line Arguments ---
+parser = argparse.ArgumentParser(description="Driving Assistance System — Real-time road perception & driver fatigue detection")
+parser.add_argument(
+    "--mode", type=str, choices=["road", "driver", "both"], default="both",
+    help="View mode when only 1 webcam is available: 'road' for object detection, 'driver' for drowsiness detection, 'both' for dual view (default: both)"
+)
+args = parser.parse_args()
 
 # --- Configuration and File Paths ---
 YOLO_MODEL_PATH = os.path.join("assets", "yolov8n-seg.pt")
 SOUND_FILE = os.path.join("assets", "alert_sound.mp3")
-# Use a single camera index since you have one webcam
-CAMERA_INDEX = 0 
 
 # --- File Existence Checks ---
 if not os.path.exists(YOLO_MODEL_PATH):
@@ -22,12 +30,60 @@ if not os.path.exists(SOUND_FILE):
     print(f"Error: Sound file not found at '{SOUND_FILE}'")
     exit()
 
+# --- Webcam Detection ---
+def detect_webcams(max_check=5):
+    """Detect available webcams by probing camera indices."""
+    available = []
+    for i in range(max_check):
+        cap = cv2.VideoCapture(i)
+        if cap.isOpened():
+            ret, _ = cap.read()
+            if ret:
+                available.append(i)
+            cap.release()
+    return available
+
+available_cameras = detect_webcams()
+num_cameras = len(available_cameras)
+
+if num_cameras == 0:
+    print("Error: No webcam detected. Please connect a webcam and try again.")
+    sys.exit(1)
+elif num_cameras == 1:
+    if args.mode == "both":
+        # Default to both views from a single camera (original behavior)
+        print(f"1 webcam detected (index {available_cameras[0]}). Running both views from single camera.")
+        print("Tip: Use --mode road or --mode driver to run a single view.")
+        run_mode = "both_single"
+    else:
+        print(f"1 webcam detected (index {available_cameras[0]}). Running in '{args.mode}' mode.")
+        run_mode = args.mode
+    ROAD_CAMERA = available_cameras[0]
+    DRIVER_CAMERA = available_cameras[0]
+else:
+    # 2+ cameras: camera 0 for road, camera 1 for driver
+    print(f"{num_cameras} webcams detected (indices: {available_cameras}). Running dual-camera mode.")
+    if args.mode != "both":
+        print(f"Note: --mode '{args.mode}' is ignored with 2 cameras. Using dual-camera mode.")
+    run_mode = "both_dual"
+    ROAD_CAMERA = available_cameras[0]
+    DRIVER_CAMERA = available_cameras[1]
+
+# --- Determine which pipelines to run ---
+run_road = run_mode in ("road", "both_single", "both_dual")
+run_driver = run_mode in ("driver", "both_single", "both_dual")
+use_separate_cameras = run_mode == "both_dual"
+
 # --- Initialize Modules ---
 pygame.mixer.init()
 pygame.mixer.music.load(SOUND_FILE)
-object_model = YOLO(YOLO_MODEL_PATH)
-mp_face_mesh = mp.solutions.face_mesh
-face_mesh = mp_face_mesh.FaceMesh(max_num_faces=1, refine_landmarks=True, min_detection_confidence=0.5, min_tracking_confidence=0.5)
+
+if run_road:
+    object_model = YOLO(YOLO_MODEL_PATH)
+
+if run_driver:
+    mp_face_mesh = mp.solutions.face_mesh
+    face_mesh = mp_face_mesh.FaceMesh(max_num_faces=1, refine_landmarks=True, min_detection_confidence=0.5, min_tracking_confidence=0.5)
 
 # --- Drowsiness Detection Logic ---
 def calculate_ear(eye_landmarks):
@@ -126,49 +182,86 @@ def process_driver_view():
         if not driver_results_queue.full():
             driver_results_queue.put(driver_frame)
 
-# --- Initialize a single Video Capture for the webcam ---
-cap = cv2.VideoCapture(CAMERA_INDEX)
-if not cap.isOpened():
-    print(f"Error: Could not open camera at index {CAMERA_INDEX}.")
-    exit()
+# --- Initialize Video Capture(s) ---
+cap_road = None
+cap_driver = None
+
+if use_separate_cameras:
+    # Dual-camera mode: separate cameras for road and driver
+    cap_road = cv2.VideoCapture(ROAD_CAMERA)
+    cap_driver = cv2.VideoCapture(DRIVER_CAMERA)
+    if not cap_road.isOpened():
+        print(f"Error: Could not open road camera at index {ROAD_CAMERA}.")
+        sys.exit(1)
+    if not cap_driver.isOpened():
+        print(f"Error: Could not open driver camera at index {DRIVER_CAMERA}.")
+        cap_road.release()
+        sys.exit(1)
+else:
+    # Single-camera mode: one camera for whichever views are active
+    cap_road = cv2.VideoCapture(ROAD_CAMERA)
+    if not cap_road.isOpened():
+        print(f"Error: Could not open camera at index {ROAD_CAMERA}.")
+        sys.exit(1)
 
 # --- Start Worker Threads ---
-road_thread = threading.Thread(target=process_road_view, daemon=True)
-driver_thread = threading.Thread(target=process_driver_view, daemon=True)
-road_thread.start()
-driver_thread.start()
+road_thread = None
+driver_thread = None
 
-print("Starting Driving Assistance System... Press 'q' to quit.")
+if run_road:
+    road_thread = threading.Thread(target=process_road_view, daemon=True)
+    road_thread.start()
+
+if run_driver:
+    driver_thread = threading.Thread(target=process_driver_view, daemon=True)
+    driver_thread.start()
+
+mode_label = {
+    "road": "Road View Only",
+    "driver": "Driver View Only",
+    "both_single": "Both Views (Single Camera)",
+    "both_dual": "Both Views (Dual Camera)"
+}
+print(f"Starting Driving Assistance System [{mode_label[run_mode]}]... Press 'q' to quit.")
 
 # --- Main Application Loop (UI Thread) ---
 while True:
-    ret, frame = cap.read()
-    if not ret:
-        print("Could not read frame from camera. Exiting.")
+    # Read from road camera (or the single shared camera)
+    ret_road, frame_road = cap_road.read()
+    if not ret_road:
+        print("Could not read frame from road camera. Exiting.")
         break
 
-    # Create copies of the frame for each processing thread
-    road_frame_copy = frame.copy()
-    driver_frame_copy = frame.copy()
+    # Read from driver camera if using separate cameras, otherwise reuse frame
+    if use_separate_cameras:
+        ret_driver, frame_driver = cap_driver.read()
+        if not ret_driver:
+            print("Could not read frame from driver camera. Exiting.")
+            break
+    else:
+        frame_driver = frame_road.copy()
 
-    # Put raw frames into queues for processing
-    if not road_cam_queue.full():
-        road_cam_queue.put((ret, road_frame_copy))
-    if not driver_cam_queue.full():
-        driver_cam_queue.put((ret, driver_frame_copy))
+    # Feed frames to active processing threads
+    if run_road and not road_cam_queue.full():
+        road_cam_queue.put((True, frame_road.copy()))
 
-    # Get processed frames from queues
-    try:
-        road_frame_processed = road_results_queue.get_nowait()
-        cv2.imshow("Road View - Object Segmentation", road_frame_processed)
-    except Exception:
-        cv2.imshow("Road View - Object Segmentation", road_frame_copy)
+    if run_driver and not driver_cam_queue.full():
+        driver_cam_queue.put((True, frame_driver.copy()))
 
-    try:
-        driver_frame_processed = driver_results_queue.get_nowait()
-        cv2.imshow("Driver View - Drowsiness Detection", driver_frame_processed)
-    except Exception:
-        cv2.imshow("Driver View - Drowsiness Detection", cv2.flip(driver_frame_copy, 1))
+    # Display processed frames for active views
+    if run_road:
+        try:
+            road_frame_processed = road_results_queue.get_nowait()
+            cv2.imshow("Road View - Object Segmentation", road_frame_processed)
+        except Exception:
+            cv2.imshow("Road View - Object Segmentation", frame_road)
+
+    if run_driver:
+        try:
+            driver_frame_processed = driver_results_queue.get_nowait()
+            cv2.imshow("Driver View - Drowsiness Detection", driver_frame_processed)
+        except Exception:
+            cv2.imshow("Driver View - Drowsiness Detection", cv2.flip(frame_driver, 1))
 
     if cv2.waitKey(1) & 0xFF == ord('q'):
         break
@@ -176,8 +269,17 @@ while True:
 # --- Cleanup ---
 print("Shutting down...")
 stop_event.set()
-road_thread.join()
-driver_thread.join()
-cap.release()
+
+if road_thread is not None:
+    road_thread.join()
+if driver_thread is not None:
+    driver_thread.join()
+
+cap_road.release()
+if cap_driver is not None and cap_driver != cap_road:
+    cap_driver.release()
+
 cv2.destroyAllWindows()
-face_mesh.close()
+
+if run_driver:
+    face_mesh.close()
